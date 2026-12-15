@@ -1,0 +1,182 @@
+name: JalanHalus CI/CD Pipeline
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+env:
+  AWS_REGION: ${{ secrets.AWS_REGION }}
+  IMAGE_TAG: ${{ github.sha }}
+
+jobs:
+  validate:
+    name: Validate App and Terraform
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Check backend JavaScript syntax
+        run: node --check backend/src/server.js
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.9.8"
+
+      - name: Terraform format and validate
+        working-directory: infra
+        run: |
+          terraform init -backend=false -input=false
+          terraform validate
+
+  build_push:
+    name: Build and Push Images to ECR
+    runs-on: ubuntu-latest
+    needs: validate
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          aws-region: ${{ secrets.AWS_REGION }}
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.9.8"
+
+      - name: Ensure ECR repositories exist via Terraform
+        working-directory: infra
+        run: |
+          terraform init -reconfigure -input=false \
+            -backend-config="bucket=${{ secrets.TF_STATE_BUCKET }}" \
+            -backend-config="key=jalanhalus/terraform.tfstate" \
+            -backend-config="region=${{ secrets.AWS_REGION }}" \
+            -backend-config="encrypt=true"
+          terraform apply -auto-approve -input=false \
+            -target=aws_ecr_repository.frontend \
+            -target=aws_ecr_repository.backend \
+            -var="aws_region=${{ secrets.AWS_REGION }}" \
+            -var="student_name=${{ secrets.STUDENT_NAME }}" \
+            -var="db_password=${{ secrets.DB_PASSWORD }}"
+
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and push Frontend image
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+        run: |
+          docker build -t "$ECR_REGISTRY/jalanhalus-frontend:$IMAGE_TAG" \
+            -t "$ECR_REGISTRY/jalanhalus-frontend:latest" ./frontend
+          docker push "$ECR_REGISTRY/jalanhalus-frontend:$IMAGE_TAG"
+          docker push "$ECR_REGISTRY/jalanhalus-frontend:latest"
+
+      - name: Build and push Backend image
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+        run: |
+          docker build -t "$ECR_REGISTRY/jalanhalus-backend:$IMAGE_TAG" \
+            -t "$ECR_REGISTRY/jalanhalus-backend:latest" ./backend
+          docker push "$ECR_REGISTRY/jalanhalus-backend:$IMAGE_TAG"
+          docker push "$ECR_REGISTRY/jalanhalus-backend:latest"
+
+  deploy_infra:
+    name: Deploy Infrastructure via Terraform
+    runs-on: ubuntu-latest
+    needs: build_push
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          aws-region: ${{ secrets.AWS_REGION }}
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.9.8"
+          terraform_wrapper: false
+
+      - name: Ensure S3 photos bucket exists
+        run: |
+          ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+          PHOTOS_BUCKET="jalanhalus-photos-${{ secrets.STUDENT_NAME }}-${ACCOUNT_ID}"
+          aws s3api head-bucket --bucket "$PHOTOS_BUCKET" 2>/dev/null || \
+            aws s3api create-bucket --bucket "$PHOTOS_BUCKET" --region "${{ secrets.AWS_REGION }}"
+
+      - name: Terraform Init and Apply
+        working-directory: infra
+        run: |
+          terraform init -reconfigure -input=false \
+            -backend-config="bucket=${{ secrets.TF_STATE_BUCKET }}" \
+            -backend-config="key=jalanhalus/terraform.tfstate" \
+            -backend-config="region=${{ secrets.AWS_REGION }}" \
+            -backend-config="encrypt=true"
+          terraform state rm aws_s3_bucket.photos 2>/dev/null || true
+          terraform apply -auto-approve -input=false \
+            -var="aws_region=${{ secrets.AWS_REGION }}" \
+            -var="student_name=${{ secrets.STUDENT_NAME }}" \
+            -var="db_password=${{ secrets.DB_PASSWORD }}" \
+            -var="frontend_image_tag=$IMAGE_TAG" \
+            -var="backend_image_tag=$IMAGE_TAG"
+
+  smoke_test:
+    name: Verify ECS Stability and ALB Endpoints
+    runs-on: ubuntu-latest
+    needs: deploy_infra
+    steps:
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          aws-region: ${{ secrets.AWS_REGION }}
+
+      - name: Wait for ECS services to stabilize
+        run: |
+          aws ecs wait services-stable \
+            --cluster jalanhalus-cluster \
+            --services jalanhalus-frontend-svc jalanhalus-backend-svc
+
+      - name: Smoke test Frontend and Backend API
+        run: |
+          ALB_DNS=$(aws elbv2 describe-load-balancers \
+            --names jalanhalus-alb \
+            --query 'LoadBalancers[0].DNSName' \
+            --output text)
+          if [ -z "$ALB_DNS" ] || [ "$ALB_DNS" = "None" ]; then
+            echo "Gagal mendapatkan DNS Name jalanhalus-alb."
+            exit 1
+          fi
+          for attempt in 1 2 3 4 5; do
+            echo "Percobaan smoke test ke-$attempt pada http://$ALB_DNS"
+            if curl -fsS "http://$ALB_DNS/" > /dev/null && curl -fsS "http://$ALB_DNS/api/health"; then
+              echo ""
+              echo "Smoke test berhasil."
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "Smoke test gagal setelah 5 percobaan."
+          exit 1
