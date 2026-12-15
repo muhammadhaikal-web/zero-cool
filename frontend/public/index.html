@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>JalanHalus - Konsol Pelaporan Jalan Rusak Kabupaten Sidoarjo</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="awsui-topbar">
+    <div class="awsui-topbar-left">
+      <a class="awsui-brand" href="/">JalanHalus</a>
+      <span class="awsui-topbar-divider awsui-hide-mobile" aria-hidden="true"></span>
+      <span class="awsui-topbar-service">Pelaporan Infrastruktur Jalan - Kabupaten Sidoarjo</span>
+    </div>
+    <div class="awsui-topbar-right">
+      <span class="awsui-topbar-meta awsui-hide-xs">us-east-1</span>
+      <span class="awsui-topbar-divider awsui-hide-xs" aria-hidden="true"></span>
+      <span class="awsui-topbar-meta" id="topbarVersion">v-</span>
+      <button type="button" id="refreshBtn" class="awsui-topbar-btn" title="Muat ulang status dan laporan">Segarkan</button>
+    </div>
+  </header>
+
+  <div class="awsui-shell">
+    <nav class="awsui-breadcrumbs" aria-label="Breadcrumb">
+      <ol>
+        <li>Kabupaten Sidoarjo</li>
+        <li>Dinas Pekerjaan Umum</li>
+        <li aria-current="page">JalanHalus</li>
+      </ol>
+    </nav>
+
+    <div class="awsui-page-header">
+      <div>
+        <h1>Laporan kerusakan jalan</h1>
+        <p class="awsui-page-desc">Kelola aduan jalan rusak atau berlubang beserta dokumentasi foto bukti pada penyimpanan privat.</p>
+      </div>
+      <a href="#formSection" class="awsui-btn awsui-btn-primary">Buat laporan</a>
+    </div>
+
+    <section class="awsui-container" aria-labelledby="healthHeading">
+      <div class="awsui-container-header">
+        <h2 id="healthHeading">Status layanan</h2>
+        <span class="awsui-header-meta" id="healthUpdated">Memeriksa endpoint /api/health...</span>
+      </div>
+      <div class="awsui-container-body">
+        <div class="awsui-kv-grid" id="healthPanel" aria-live="polite">
+          <div class="awsui-kv-item">
+            <span class="awsui-kv-label">Backend API</span>
+            <span class="awsui-status awsui-status-pending" id="statusApi">Memeriksa...</span>
+          </div>
+          <div class="awsui-kv-item">
+            <span class="awsui-kv-label">Database RDS PostgreSQL</span>
+            <span class="awsui-status awsui-status-pending" id="statusDb">Memeriksa...</span>
+          </div>
+          <div class="awsui-kv-item">
+            <span class="awsui-kv-label">Object Storage S3</span>
+            <span class="awsui-status awsui-status-pending" id="statusS3">Memeriksa...</span>
+          </div>
+          <div class="awsui-kv-item">
+            <span class="awsui-kv-label">Versi aplikasi</span>
+            <span class="awsui-kv-value" id="statusVersion">-</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <main class="awsui-content-grid">
+      <section class="awsui-container" id="formSection" aria-labelledby="formHeading">
+        <div class="awsui-container-header">
+          <div>
+            <h2 id="formHeading">Buat laporan baru</h2>
+            <p class="awsui-container-desc">Lengkapi detail lokasi kerusakan dan unggah foto lapangan.</p>
+          </div>
+        </div>
+        <div class="awsui-container-body">
+          <div id="formFeedback" class="awsui-alert hidden" role="status" aria-live="polite"></div>
+
+          <form id="reportForm" class="awsui-form" novalidate>
+            <div class="awsui-field">
+              <label for="titleInput">Judul laporan</label>
+              <input id="titleInput" name="title" type="text" maxlength="150" required placeholder="Contoh: Lubang dalam dekat simpang Buduran">
+              <span class="awsui-constraint">Maksimal 150 karakter.</span>
+            </div>
+
+            <div class="awsui-field">
+              <label for="districtSelect">Kecamatan</label>
+              <select id="districtSelect" name="district" required>
+                <option value="">Pilih kecamatan di Sidoarjo</option>
+                <option value="Sidoarjo">Sidoarjo</option>
+                <option value="Buduran">Buduran</option>
+                <option value="Candi">Candi</option>
+                <option value="Gedangan">Gedangan</option>
+                <option value="Waru">Waru</option>
+                <option value="Taman">Taman</option>
+                <option value="Krian">Krian</option>
+                <option value="Porong">Porong</option>
+                <option value="Tanggulangin">Tanggulangin</option>
+                <option value="Sukodono">Sukodono</option>
+                <option value="Sedati">Sedati</option>
+                <option value="Wonoayu">Wonoayu</option>
+                <option value="Tulangan">Tulangan</option>
+                <option value="Prambon">Prambon</option>
+                <option value="Tarik">Tarik</option>
+                <option value="Balongbendo">Balongbendo</option>
+                <option value="Krembung">Krembung</option>
+                <option value="Jabon">Jabon</option>
+              </select>
+            </div>
+
+            <div class="awsui-field">
+              <label for="addressInput">Alamat atau patokan lokasi</label>
+              <input id="addressInput" name="address" type="text" maxlength="140" required placeholder="Contoh: Jl. Raya Ahmad Yani depan pasar">
+            </div>
+
+            <div class="awsui-field">
+              <label for="severitySelect">Tingkat kerusakan</label>
+              <select id="severitySelect" name="severity" required>
+                <option value="Ringan">Ringan</option>
+                <option value="Sedang" selected>Sedang</option>
+                <option value="Berat">Berat</option>
+              </select>
+            </div>
+
+            <div class="awsui-field">
+              <label for="descriptionInput">Keterangan tambahan <span class="awsui-optional">- opsional</span></label>
+              <textarea id="descriptionInput" name="description" rows="3" placeholder="Tuliskan perkiraan lebar lubang atau kondisi lalu lintas"></textarea>
+            </div>
+
+            <div class="awsui-field">
+              <label for="photoInput">Foto bukti lapangan <span class="awsui-optional">- opsional</span></label>
+              <div class="awsui-file-upload">
+                <input id="photoInput" name="photo" type="file" accept="image/jpeg,image/png,image/webp" class="awsui-sr-only">
+                <label for="photoInput" class="awsui-btn awsui-btn-normal awsui-btn-sm">Pilih file</label>
+                <span id="photoFileName" class="awsui-file-name">Belum ada file dipilih</span>
+              </div>
+              <span class="awsui-constraint">Format JPG, PNG, atau WEBP dengan ukuran maksimal 5 MB. Disimpan pada bucket S3 privat.</span>
+              <img id="photoPreview" class="awsui-photo-preview hidden" alt="Pratinjau foto bukti">
+            </div>
+
+            <div class="awsui-form-actions">
+              <button type="reset" id="resetBtn" class="awsui-btn awsui-btn-link">Reset</button>
+              <button type="submit" id="submitBtn" class="awsui-btn awsui-btn-primary">Kirim laporan</button>
+            </div>
+          </form>
+        </div>
+      </section>
+
+      <section class="awsui-container" aria-labelledby="listHeading">
+        <div class="awsui-container-header awsui-list-header">
+          <div>
+            <h2 id="listHeading">Daftar laporan masuk <span class="awsui-counter" id="reportCount">(0)</span></h2>
+            <p class="awsui-container-desc">Klik foto untuk melihat pratinjau penuh atau ubah status penanganan secara langsung.</p>
+          </div>
+          <div class="awsui-segmented" role="group" aria-label="Filter status laporan">
+            <button type="button" class="awsui-seg-btn active" data-status="">Semua</button>
+            <button type="button" class="awsui-seg-btn" data-status="Baru">Baru</button>
+            <button type="button" class="awsui-seg-btn" data-status="Diproses">Diproses</button>
+            <button type="button" class="awsui-seg-btn" data-status="Selesai">Selesai</button>
+          </div>
+        </div>
+        <div class="awsui-container-body">
+          <div id="reportsGrid" class="awsui-cards-grid"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <footer class="awsui-footer">
+    <div class="awsui-footer-inner">
+      <p>Portal JalanHalus - LKS Cloud Computing Kabupaten Sidoarjo</p>
+      <p id="ownerText">Dikelola oleh: Tim Juri LKS Cloud Computing - Kabupaten Sidoarjo</p>
+    </div>
+  </footer>
+
+  <dialog id="photoDialog" class="awsui-dialog" aria-labelledby="dialogTitle">
+    <div class="awsui-dialog-header">
+      <h3 id="dialogTitle">Foto bukti laporan</h3>
+      <button type="button" id="closeDialogBtn" class="awsui-dialog-close" aria-label="Tutup pratinjau">&times;</button>
+    </div>
+    <div class="awsui-dialog-body">
+      <img id="dialogImg" alt="Foto bukti ukuran penuh">
+    </div>
+    <div class="awsui-dialog-footer">
+      <button type="button" id="closeDialogFooterBtn" class="awsui-btn awsui-btn-normal awsui-btn-sm">Tutup</button>
+    </div>
+  </dialog>
+
+  <script src="/app.js"></script>
+</body>
+</html>
